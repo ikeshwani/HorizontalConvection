@@ -4,13 +4,15 @@ using NaNStatistics
 using CairoMakie
 using Statistics
 using Printf
+using LaTeXStrings
 
 # =========================================================
 # PARAMETERS — edit here to switch between experiments
 # =========================================================
-experiment  = "3hill"       # label used in titles/filenames; "Control" or "3hill"
-Ra_str      = "RA1e8"       # label used in titles
-seg_range   = 1:19
+experiment  = "3hill"
+experiment_title = "3 hill "       # label used in titles/filenames; "Control" or "3hill"
+Ra_str      = "Ra = 1e8"       # label used in titles
+seg_range   = 1:34
 avg_window  = 10.0          # time units to average at end of run
 
 numhill     = 3             # 0 = flat bottom, 1–3 = hills
@@ -21,9 +23,7 @@ h₀_frac     = 0.5           # hill height as fraction of H (0 for Control)
 # case instead, point data_dir at the *_flat_* run and set numhill=0, h₀_frac=0.0.
 GRC            = "/work/hdd/bfxn/ikeshwani/HorizontalConvection/output/GPU/GRC"
 data_dir       = joinpath(GRC, "ra1e8_4xstretch_threehill_baseforcing_zerostart")
-gmix_file      = joinpath(data_dir, "Gmix_regions_v2_RA1e8_seg1to14.nc")
 ctrl_data_dir  = joinpath(GRC, "ra1e8_4xstretch_flat_baseforcing_zerostart")
-ctrl_gmix_file = joinpath(ctrl_data_dir, "Gmix_regions_Control_RA1e8_seg1to12.nc")
 plot_dir       = joinpath(data_dir, "figures")
 mkpath(plot_dir)
 
@@ -38,6 +38,9 @@ Lx  = Float64(ds1.attrib["Lx"])
 H   = Float64(ds1.attrib["H"])
 b★  = Float64(ds1.attrib["b★"])
 Ra  = Float64(ds1.attrib["Ra"])
+ν   = Float64(ds1.attrib["ν"])    # actual run value, not recomputed from Ra
+Pr  = Float64(ds1.attrib["Pr"])
+κ   = ν / Pr
 Δx_vec = Float64.(ds1["Δx_caa"][:])
 Δz_vec = Float64.(ds1["Δz_aac"][:])
 close(ds1)
@@ -58,23 +61,41 @@ z_frac_BL = (zBL - z[1]) / (z[end] - z[1])
 z_sf = seafloor_profile(x, H, Lx, h₀_frac, numhill)
 
 # =========================================================
-# load ψ — time-averaged over last avg_window time units
-# reads only the needed time slice from the Gmix nc file
+# load ψ — time-averaged over last avg_window time units, computed directly
+# from velocities_seg#.nc (get_ψ, physical-space streamfunction:
+# src/analysis/streamfunction.jl). Same fix as figuresGRC_Control.jl: the
+# CODF gmix files no longer carry physical-space psi(x,z,t) (only psi_b,
+# buoyancy-space), so this bypasses the gmix file for this quantity
+# entirely. Simplified from the old cross-file anchor-to-Control t_end (that
+# required ctrl_gmix_file to exist/be current): both experiments' own last
+# segment ends at the same simulation t anyway (both run to t=1000 for
+# Ra=1e8), so using this run's own t_end is equivalent and doesn't depend on
+# the other experiment's gmix file being present.
 # =========================================================
-println("loading ψ from Gmix file...")
-ds_g   = NCDataset(gmix_file)
-time_ψ = ds_g["time"][:]
+println("computing ψ from velocities_seg$(last(seg_range)).nc...")
+ψ_mean, t_end, Ly = let
+    vfile   = NCDataset(joinpath(data_dir, "velocities_seg$(last(seg_range)).nc"))
+    t_seg   = Float64.(vfile["time"][:])
+    t_end   = t_seg[end]
+    in_win  = findall(t_seg .>= t_end - avg_window)
+    t_win   = in_win[1]:in_win[end]
+    Δy_vec  = Float64.(vfile["Δy_aca"][:])
+    Δz_vec_v = Float64.(vfile["Δz_aac"][:])
+    u_chunk = Array(vfile["u"][1:Nx, :, :, t_win])
+    close(vfile)
+    @printf("ψ: averaging %d steps from segment %d (t = %.1f → %.1f)\n",
+            length(t_win), last(seg_range), t_seg[t_win[1]], t_end)
+    ψ_chunk = get_ψ(u_chunk, Δy_vec, Δz_vec_v, Nx, Nz, length(t_win))   # [Nx, Nz, n]
+    dropdims(mean(Float64.(ψ_chunk), dims=3), dims=3), t_end, sum(Δy_vec)
+end
 
-# anchor averaging window to control's t_end so both scripts use the same window
-ds_ctrl_ref = NCDataset(ctrl_gmix_file)
-t_end = Float64(ds_ctrl_ref["time"][end])
-close(ds_ctrl_ref)
-
-i_start = searchsortedfirst(time_ψ, t_end - avg_window)
-i_ψ     = i_start:length(time_ψ)
-ψ_mean  = dropdims(mean(ds_g["psi"][:, :, i_ψ], dims=3), dims=3)   # [Nx, Nz]
-close(ds_g)
-@printf("ψ: averaged over %d steps  (t = %.1f → %.1f)\n", length(i_ψ), time_ψ[i_start], t_end)
+# ---- nondimensionalize: ψ̂ = ψ / (κ·Ly) -- see figuresGRC_Control.jl for
+# the full reasoning (Ra varied by shrinking ν at fixed b★, so raw ψ
+# conflates the shrinking diffusivity scale with the actual forcing-driven
+# circulation strength).
+ψ̂_mean = ψ_mean ./ (κ * Ly)
+@printf("nondimensionalizing ψ: ν=%.4e  Pr=%.4e  κ=%.4e  Ly=%.4e  κ·Ly=%.4e\n", ν, Pr, κ, Ly, κ*Ly)
+@printf("  max|ψ̂| = %.4e\n", maximum(abs, ψ̂_mean))
 
 # =========================================================
 # load b — y- and time-averaged over last avg_window time units
@@ -111,20 +132,31 @@ b_mean = let
 end   # [Nx, Nz]
 
 # =========================================================
-# buoyancy contour levels — log-spaced in magnitude
-# dense near ±b★, sparse near 0; avoids bunching in the interior
+# buoyancy contour levels — same list as figuresGRC_Control.jl (Ra=1e8) so
+# both panels are directly comparable. Dense between -0.38 and -0.30, since
+# that's where most of the bottom (near-seafloor) water actually sits (the
+# 1-5% coldest volume quantile); -0.8/-0.5 catch the thin, much colder
+# descending plume column; -0.1/0.0/0.25/0.75 cover the rest.
 # =========================================================
-b_levels = b★ .* [-0.25, -0.23, -0.22, -0.21, -0.2, -0.18, -0.17, -0.15, -0.1, 0.0, 0.1, 0.5, 0.75]
+b_levels = b★ .* [-0.8, -0.5, -0.353, -0.34, -0.32, -0.30, -0.1, 0.0, 0.25, 0.75]
 
 # =========================================================
-# figure
+# figure — fully nondimensional: x/Lx, z/H, b/b★, ψ̂ = ψ/(κ·Ly).
 # =========================================================
+x̂ = x ./ Lx
+ẑ = z ./ H
+b̂_mean   = b_mean ./ b★
+b̂_levels = b_levels ./ b★
+ẑBL      = zBL / H
+x̂_plume  = x_plume / Lx
+x̂_sub_BL = x_sub_BL ./ Lx
+
 fig = Figure(size=(1100, 400))
 ax  = Axis(fig[1, 1];
-    xlabel         = "x / H",
-    ylabel         = "z / H",
-    title          = "$(experiment)  Ra = $(Ra_str) — time-mean ψ with b contours (last $(avg_window) τ)",
-    limits         = (x[1], x[end], z[1], 0.0),
+    xlabel         = L"\hat{x}",
+    ylabel         = L"\hat{z}",
+    title          = latexstring("$(experiment_title) \,  $(Ra_str) \\text{time mean } \\hat{\\psi} \\text{ with } b/b^\\star \\text{ contours }"),
+    limits         = (x̂[1], x̂[end], ẑ[1], 0.0),
     titlesize      = 26,
     xlabelsize     = 20,
     ylabelsize     = 20,
@@ -132,45 +164,48 @@ ax  = Axis(fig[1, 1];
     yticklabelsize = 14,
 )
 
-ψ_lim = 0.004   # hardcoded so both experiments share the same colorrange
-hm = heatmap!(ax, x, z, ψ_mean; colormap=:balance, colorrange=(-ψ_lim, ψ_lim))
-Colorbar(fig[1, 2], hm; label="ψ", labelsize=18, ticklabelsize=14)
+ψ_lim = 200.0   # shared across all 4 experiments (Control/Seafloor × Ra1e6/Ra1e8); note Control-Ra1e8's max|ψ̂|=209.55 slightly clips at this limit
+hm = heatmap!(ax, x̂, ẑ, ψ̂_mean; colormap=:balance, colorrange=(-ψ_lim, ψ_lim))
+Colorbar(fig[1, 2], hm; label=L"\hat{\psi} = \psi / (\kappa L_y)", labelsize=18, ticklabelsize=14)
 
 # buoyancy contours — log-spaced levels
-contour!(ax, x, z, b_mean; levels=b_levels, color=:black, linewidth=0.7, labels=true, labelsize=9)
+contour!(ax, x̂, ẑ, b̂_mean; levels=b̂_levels, color=:black, linewidth=0.7, labels=true, labelsize=9)
 
 # plume boundary — full height
-vlines!(ax, x_plume; color=(:white, 0.85), linewidth=2.5, linestyle=:dash)
+vlines!(ax, x̂_plume; color=(:white, 0.85), linewidth=2.5, linestyle=:dash)
 
 # BL depth — full width
-hlines!(ax, zBL; color=(:white, 0.85), linewidth=2.5, linestyle=:dash)
+hlines!(ax, ẑBL; color=(:white, 0.85), linewidth=2.5, linestyle=:dash)
 
 # sub-BL region boundaries — ymax=z_frac_BL so they stop at the BL hline
-for xb in x_sub_BL
+for xb in x̂_sub_BL
     vlines!(ax, xb; ymax=z_frac_BL, color=(:white, 0.85), linewidth=2.0, linestyle=:dot)
 end
 
 # seafloor mask: NaN where ocean (transparent), 1 where inside hill (brown via :turbid)
-# drawn last so it covers ψ contours and b contours inside the topography
+# drawn last so it covers ψ contours and b contours inside the topography.
+# dry_mask CLASSIFICATION stays on dimensional z/z_sf (just a wet/dry test,
+# independent of the plotting axis scale) -- only the heatmap! call plots it
+# against the nondimensional x̂/ẑ grid.
 if numhill > 0
     dry_mask = fill(NaN, Nx, Nz)
     for i in 1:Nx, k in 1:Nz
         z[k] <= z_sf[i] && (dry_mask[i, k] = 0.6)
     end
-    heatmap!(ax, x, z, dry_mask; colormap=:turbid, colorrange=(0, 1))
+    heatmap!(ax, x̂, ẑ, dry_mask; colormap=:turbid, colorrange=(0, 1))
 end
 
 # region labels
 let region_label_data = [
-    ((x[1]   + x_plume) / 2,  z[1] / 2,            "Plume"),
-    ((x_plume + x[end]) / 2,  zBL  / 2,            "BL"),
-    ((-1.8   + -1.35)   / 2,  (z[1] + zBL) / 2,   "Basin 0"),
-    ((-1.35  + -0.65)   / 2,  (z[1] + zBL) / 2,   "Hill 1"),
-    ((-0.65  + -0.35)   / 2,  (z[1] + zBL) / 2,   "Basin 1"),
-    ((-0.35  +  0.35)   / 2,  (z[1] + zBL) / 2,   "Hill 2"),
-    (( 0.35  +  0.65)   / 2,  (z[1] + zBL) / 2,   "Basin 2"),
-    (( 0.65  +  1.35)   / 2,  (z[1] + zBL) / 2,   "Hill 3"),
-    (( 1.35  + x[end])  / 2,  (z[1] + zBL) / 2,   "Basin 3"),
+    ((x̂[1]    + x̂_plume) / 2,  ẑ[1] / 2,             "Plume"),
+    ((x̂_plume + x̂[end])  / 2,  ẑBL  / 2,             "BL"),
+    ((-1.8/Lx  + -1.35/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Basin 0"),
+    ((-1.35/Lx + -0.65/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Hill 1"),
+    ((-0.65/Lx + -0.35/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Basin 1"),
+    ((-0.35/Lx +  0.35/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Hill 2"),
+    (( 0.35/Lx +  0.65/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Basin 2"),
+    (( 0.65/Lx +  1.35/Lx) / 2,  (ẑ[1] + ẑBL) / 2,   "Hill 3"),
+    (( 1.35/Lx +  x̂[end])  / 2,  (ẑ[1] + ẑBL) / 2,   "Basin 3"),
 ]
     for (xc, zc, lab) in region_label_data
         text!(ax, xc, zc; text=lab, color=:white, fontsize=11, align=(:center, :center))
