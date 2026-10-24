@@ -61,7 +61,7 @@ end
 
 function DomainConfig(; H= 1.0, α = 8.0, Nx = 256, Ny = 256, Nz = 32, x_stretch=0.24, z_stretch=0.41)
     Lx = α * H
-    Ly = Lx/(Nx//Ny) #chapter one configuration is Lx/2!! 
+    Ly = Lx/(Nx//Ny) 
     return DomainConfig(H, Lx, Ly, Nx, Ny, Nz, x_stretch, z_stretch)
 end
 
