@@ -22,10 +22,16 @@ using Statistics
 using Printf
 
 # ============================================================================
-# CONFIG -- EDIT THESE two lines to switch experiments
+# CONFIG -- EDIT THESE lines to switch experiments / which equilibrium CODF
+# file to test. n_b_bins/rebin_dt just need to match an existing
+# Gmix_quantile_regions_CODF_..._equilibrium_nbins<N>_rebin<R>.nc file
+# produced by gmix_CODF_equilibrium.jl -- this script does not rebin anything
+# itself, it only reads whichever file these select.
 # ============================================================================
 experiment = "hill"     # "hill" or "control"
 Ra         = 1e8        # 1e8 or 1e6
+n_b_bins   = 101
+rebin_dt   = 1.0
 # ============================================================================
 
 if Ra == 1e8
@@ -52,7 +58,8 @@ last_seg = last(segments)
 
 # the ONLY substantive change vs region_contours.jl: point at the
 # equilibrium-only, actively-rebinned CODF file instead of the full-run one.
-gmix_file     = joinpath(data_dir, "Gmix_quantile_regions_CODF_$(tag)_$(Ra_str)_seg$(last_seg)_equilibrium_nbins801.nc")
+gmix_file     = joinpath(data_dir, "Gmix_quantile_regions_CODF_$(tag)_$(Ra_str)_seg$(last_seg)_equilibrium_nbins$(n_b_bins)_rebin$(rebin_dt).nc")
+run_tag       = "nbins$(n_b_bins)_rebin$(rebin_dt)"
 buoyancy_file = joinpath(data_dir, "buoyancy_seg$(last_seg).nc")
 isfile(gmix_file) || error("equilibrium gmix file not found: $gmix_file (run gmix_CODF_equilibrium.jl first)")
 
@@ -163,7 +170,7 @@ function plot_hill_shell(plot_dir, hill_name, blo, bhi, left_nm, left_xlo, right
     xr = isfinite(right_xhi) ? right_xhi : x[end]
     xlims!(ax, left_xlo, xr); ylims!(ax, -H, 0.0)
 
-    outpng = joinpath(plot_dir, "single_contour_efficiency_$(hill_name)_equilibrium_nbins801.png")
+    outpng = joinpath(plot_dir, "single_contour_efficiency_$(hill_name)_equilibrium_$(run_tag).png")
     save(outpng, fig)
     println("saved -> $outpng")
     return outpng
@@ -380,7 +387,7 @@ function plot_gmix_zoom(plot_dir, hill_name, b_centers, Gmix_curve, blo, bhi, bm
     hlines!(ax, bmid, linestyle=:dot,  color=:green,  linewidth=2, label="b_mid")
     axislegend(ax, position=:rb)
     ylims!(ax, blo - pad, bhi + pad)
-    outpng = joinpath(plot_dir, "zoom_in_gmix_$(hill_name)_equilibrium.png")
+    outpng = joinpath(plot_dir, "zoom_in_gmix_$(hill_name)_equilibrium_$(run_tag).png")
     save(outpng, fig)
     println("saved -> $outpng")
     return outpng

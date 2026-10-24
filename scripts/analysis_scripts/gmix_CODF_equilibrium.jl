@@ -44,10 +44,12 @@ using Printf
 # ---- config ----
 experiment = "hill"          # "control" (flat bottom) or "hill" (3-hill GRC)
 Ra         = 1e8             # 1e8 or 1e6
-n_b_bins   = 801             # bin EDGES, both LOCAL (per chunk) and COMMON axes
+n_b_bins   = 101             # bin EDGES, both LOCAL (per chunk) and COMMON axes
 λ_bins     = 1.0             # blended-axis λ (1.0 = pure volume quantile)
 
-steps_per_interval = 100     # rebuild the local axis every this many output steps
+output_dt           = 0.1    # buoyancy/velocity output cadence, in time units
+steps_per_interval  = 10     # rebuild the local axis every this many output steps
+rebin_dt            = steps_per_interval * output_dt   # time units between axis rebuilds
 
 if Ra == 1e8
     Ra_tag, Ra_str = "ra1e8", "RA1e8"
@@ -71,7 +73,7 @@ data_dir = "/work/hdd/bfxn/ikeshwani/HorizontalConvection/output/GPU/GRC/$(Ra_ta
 plot_dir = joinpath(data_dir, "figures")
 mkpath(plot_dir)
 
-outfile = joinpath(data_dir, "Gmix_quantile_regions_CODF_$(tag)_$(Ra_str)_seg$(final_segment)_equilibrium_nbins$(n_b_bins).nc")
+outfile = joinpath(data_dir, "Gmix_quantile_regions_CODF_$(tag)_$(Ra_str)_seg$(final_segment)_equilibrium_nbins$(n_b_bins)_rebin$(rebin_dt).nc")
 # never clobber an existing file (this must never touch the full-run CODF output)
 isfile(outfile) && error("refusing to run: output file already exists: $outfile")
 
@@ -397,6 +399,7 @@ NCDataset(outfile, "c") do dsout
     end
     dsout.attrib["method"]   = "CODF budget restricted to the final segment (equilibrium period), buoyancy axis actively rebuilt every steps_per_interval steps (pooled over all snapshots in the chunk) and interpolated onto one common per-segment axis (also pooled). See gmix_CODF_equilibrium.jl."
     dsout.attrib["steps_per_interval"] = steps_per_interval
+    dsout.attrib["rebin_dt"] = rebin_dt
     dsout.attrib["Ra"]       = Ra
     dsout.attrib["segment"]  = final_segment
     dsout.attrib["n_b_bins"] = n_b_bins

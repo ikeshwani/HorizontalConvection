@@ -10,18 +10,39 @@ using Printf
 using NaNStatistics
 
 #directory containing Ra1e8 hill data
-data_dir       = "/work/hdd/bfxn/ikeshwani/HorizontalConvection/output/GPU/GRC/ra1e6_4xstretch_flat_baseforcing_zerostart/"
+data_dir       = "/work/hdd/bfxn/ikeshwani/HorizontalConvection/output/GPU/GRC/ra1e8_4xstretch_flat_baseforcing_zerostart/"
 plot_dir       = joinpath(data_dir, "figures")
 mkpath(plot_dir)
 
-gmix_file     = joinpath(data_dir, "Gmix_quantile_regions_CODF_Control_RA1e6_seg1to19.nc")
+gmix_file     = joinpath(data_dir, "Gmix_quantile_regions_CODF_Control_RA1e8_seg1to28_rebinned_nbins101_rebin10.0.nc")
 
 # getting base data from buoyancy segment 1
 ds1 = NCDataset(joinpath(data_dir, "buoyancy_seg1.nc"))
 Lx  = Float64(ds1.attrib["Lx"])
 Ra  = Float64(ds1.attrib["Ra"])
 x = ds1["x_caa"][:]
-close(ds1)
+Δx = ds1["Δx_caa"][:]
+Δy = ds1["Δy_aca"][:]
+Δz = ds1["Δz_aac"][:]
+κ = ds1.attrib["κ"]
+H = ds1.attrib["H"]
+b★ = ds1.attrib["b★"]
+ε = κ .* H^(-1) .* 2 .* b★
+ν = ds1.attrib["ν"]
+η = ν^(3/4) .* ε.^(-1/4)
+maximum(Δx), minimum(Δz)
+maximum(Δy), minimum(Δy)
+maximum(Δz), minimum(Δz)
+
+#recalculate using all epsilon data not the constraint
+ds_o = NCDataset(joinpath(data_dir, "oceanostics_seg22.nc"))
+ε_end = nanmean(ds_o["ε"][:, 1, :, :], dims=3)[:, :]
+η_end = ν^(3/4) .* ε_end.^(-1/4)
+minimum(η_end)
+minimum(Δx)
+
+
+NCDataset(gmix_file)
 
 #calculating boundary layer depth from TopographicHorizontalConvection:boundary_layer_depth
 zBL = boundary_layer_depth(Lx, Ra)
@@ -77,10 +98,6 @@ end
 
 ds_gmix = NCDataset(gmix_file)
 
-for (i, (title, key, left, right)) in enumerate(regions)
-    case_int = load_interval_case(ds_gmix, title, key, left, right)
-end
-
 # now we want to make the FULL hovmoller for the Ra6 flat case so ∂M/∂t = G_mix + G_SURF + ψ 
 # so we sum Gmix over all the regions, sum Gsurf over all regions, and don't need to sum ψ over all regions because its zero
 
@@ -114,10 +131,18 @@ clim = nanquantile(abs.(vec(G_all)), 0.98)
 maximum(GBF)
 minimum(GBF)
 
-fig = Figure(size=(800,700))
-ax = Axis(fig[1, 1], xlabel=L"\text{time (s)}", ylabel = L"\text{buoyancy (m s}^{-1})", title=L"\text{Domain Total } \mathcal{G}_{\text{MIX}} \, + \mathcal{G}_{BF} \text{ vs time and buoyancy for Flat Control Ra = } 10^6")
+fig = Figure(size=(1000,800))
+ax = Axis(fig[1, 1], 
+            xlabel=L"\text{time (s)}", 
+            ylabel = L"\text{buoyancy (m s}^{-2})", 
+            title=L"\text{Full Budget Hovmoller for Control Case, Ra} = 10^8 \text{: } \frac{\partial \mathcal{M}}{\partial t} = \mathcal{G}^{\text{(Mix)}} \, + \mathcal{G}^{\text{(Surf)}} \, + \Psi",
+            xticklabelsize = 20, 
+            yticklabelsize = 20,
+            xlabelsize = 30, 
+            ylabelsize = 30,
+            titlesize = 40)
 hm = heatmap!(ax, t, b, G_all', colorrange=(-clim, clim), colormap=:balance)
-Colorbar(fig[1,2], hm, label=L"\mathcal{G}_{mix} + \mathcal{G}^{bf}")
+Colorbar(fig[1,2], hm, label=L"\mathcal{G}^{\text{(Mix)}} + \mathcal{G}^{\text{(Surf)}}")
 fig
 
 save(joinpath(plot_dir, "G_all_hovmoller.png"), fig)
