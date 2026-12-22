@@ -22,12 +22,13 @@ using NCDatasets, Statistics, Printf, CairoMakie
 t_lo , t_hi = 990.0, 1000.0
 
 data_dir = "/work/hdd/bfxn/ikeshwani/HorizontalConvection/output/GPU/GRC/ra1e8_4xstretch_threehill_baseforcing_zerostart/"
-plot_dir = joinpath(data_dir, "figures/")
+plot_dir = joinpath(data_dir, "figures/froudehydraulics/")
+mkpath(plot_dir)
 buoy_file = joinpath(data_dir, "buoyancy_seg34.nc")
 vel_file = joinpath(data_dir, "velocities_seg34.nc")
 
 #testing a buoyancy interface, lets go with the contour we see on the streamfunction plot
-b_interface = -0.345
+b_interface = -0.352
 slab_factor  = 1.0 # reference slab above interface = slab_factor * h
 min_cells = 3 # the criteria needed for us to say that the layer is resolved
 
@@ -85,7 +86,7 @@ function layer_froude(b_i)
         nlay < min_cells && continue # skip a thin layer
         layer = k_bot:k_top # the range of k indices in the layer
         
-        # to get h, the thickness of the layer, we take the sum of the 
+        # to get h, the thickness of the layer, we take the sum of the grid cells in the layer
         h[i] = sum(Δz[layer])
 
         # this is transport per unit width in layer : \int u dz
@@ -98,13 +99,14 @@ function layer_froude(b_i)
         b_layer = sum(b[i, layer] .* Δz[layer]) / h[i]
 
         # now to get the reduced gravity, we need the buoyancy of the water just above the layer
-        # the slab_factor is defined outside of the loop as 1, which would mean the layer above has the same thickness of the deep layer
-        # i don't really know if this is the best choice, but we can try different factors
-        ztop_slab = z[k_top] + slab_factor * h[i] # this tells us how far up to look, slab_factor * h[i] is the thickness, and ztop_slab is where the above layer ends
-        above = Int[] # we want to build our "above layer" 
-        for k in (k_top+1):Nz # for indices within the top of our bottom layer to the top of domain
-            if wet[i, k] && z[k] < ztop_slab # if the fluid layer is actually wet and if it is not higher than the top of the reference slab defined
-                push!(above, k) # then we can collect those indices and call them the above layer
+        # rather than use a slab factor like before, we now fix a thin reference slab from the interface
+        # i don't really know if this is the best choice, but we can try different factors maybe 0.02, 0.05, 0.1
+        d_slab = 0.05  # this is the FIXED thickness of the slab directly above the interface
+        z_int  = z[k_top] + Δz[k_top]/2  # top face of the interface layer 
+        above  = Int[]      # we are building our "above" layer
+        for k in (k_top+1):Nz # for indices within the top of our bottom layer to the top of the domain
+            if wet[i, k] && z[k] <= z_int + d_slab # if the fluid layer is actually wet (not topography) and if is not higher than the top of the fixed lighter above layer 
+                push!(above, k) # then we can collected those indices and define them as the above layer
             end
         end
         isempty(above) && continue # if no above layers were found that means the layer is at the top of the domain (which wouldn't make sense)
@@ -149,7 +151,7 @@ scatter!(ax2, x[supercrit], r.Fr[supercrit], color = :red, markersize=4)
 
 linkxaxes!(ax1, ax2)
 rowsize!(fig.layout, 2, Relative(0.35))
-save(joinpath(plot_dir, "froude_sill1.png"), fig)
+save(joinpath(plot_dir, "bint-0.352-fixed-slab-0.05_sill1.png"), fig)
 
 #figure 2
 fig2 = Figure(size = (750, 500))
@@ -157,6 +159,6 @@ for (row, (vals, lab)) in enumerate(((r.h, L"h"), (r.U, L"U"), (r.gprime, L"g'")
     ax = Axis(fig2[row, 1], ylabel = lab, xticklabelsvisible = row == 3, xlabel = row == 3 ? L"x/H" : "")
     lines!(ax, x[inwindow], vals[inwindow], color = :black)
 end
-save(joinpath(plot_dir, "froude_sill1_components.png"), fig2)
+save(joinpath(plot_dir, "bint-0.352-fixed-slab-0.05_sill1_components.png"), fig2)
 
 
